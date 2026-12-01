@@ -17,7 +17,7 @@ Rust 動手練習。一題一個 binary：
 
 🦀 進階
 
-- [ ] [q06：字頻統計](questions/q06_wordfreq.md) — `HashMap`、iterator、closure
+- [x] [q06：字頻統計](questions/q06_wordfreq.md) — `HashMap`、iterator、closure
 - [ ] [q07：mini grep](questions/q07_minigrep.md) — module 拆檔、檔案 I/O、CLI 參數、結束代碼、單元測試
 - [ ] [q08：圖形與 trait](questions/q08_shapes.md) — trait、generics、`impl Trait` vs `dyn Trait`
 - [ ] [q09：Tokenizer](questions/q09_tokenizer.md) — 持有 `&str` 的 struct、lifetime、自己實作 `Iterator`

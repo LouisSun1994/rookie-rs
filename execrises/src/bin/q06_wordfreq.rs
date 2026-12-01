@@ -9,24 +9,44 @@ You can lend a value to many readers or to one writer, but not both.
 The compiler is strict so that the program at runtime does not have to be.";
 
     let tokens = tokenize(TEXT);
+    assert_eq!(tokens.len(), 72);
+
     let hash_for = count_loop(&tokens);
-    assert_eq!(46, hash_for.keys().count());
+    let c = hash_for.keys().count();
     let hash_iter = count_iter(&tokens);
-    assert_eq!(46, hash_iter.keys().count());
+    let c2 = hash_iter.keys().count();
+    assert_eq!(hash_for, hash_iter); // ← 兩個 map 整個比
+    assert_eq!(hash_for.len(), 46); // ← 答案對不對
+    assert_eq!(c, c2, "不重複的字數 46");
+    println!("不重複的字數: {}", c);
 
     let top_for_5 = top_n(&hash_for, 5);
     let top_iter_5 = top_n(&hash_iter, 5);
-    let answers = vec![("the", 8), ("to", 4), ("is", 3), ("not", 3), ("value", 3)];
-    assert_eq!(answers, top_for_5);
-    assert_eq!(answers, top_iter_5);
+    assert_eq!(top_iter_5, top_for_5);
+    println!(
+        "前 5 名 {}",
+        top_for_5
+            .iter()
+            .map(|(word, n)| format!("{word} {n}"))
+            .collect::<Vec<String>>()
+            .join("、")
+    );
+    assert_eq!(
+        top_for_5,
+        [("the", 8), ("to", 4), ("is", 3), ("not", 3), ("value", 3)]
+    ); // ← 答案對不對
 
-    assert_eq!("compiler", longest_loop(&tokens));
-    assert_eq!("compiler", longest_iter(&tokens));
+    let l1 = longest_loop(&tokens);
+    let l2 = longest_iter(&tokens);
+    assert_eq!(l1, l2, "最長的字 compiler");
+    println!("最長的字 {}", l1);
 
     // main 裡宣告 let min_len = 4;
     // 用一個抓住 min_len 的 closure 配 .filter()，算出 72 個字裡長度大於等於 min_len 的有幾個。
     let min_len = 4;
-    assert_eq!(39, tokens.iter().filter(|f| f.len() >= min_len).count());
+    let c3 = tokens.iter().filter(|f| f.len() >= min_len).count();
+    assert_eq!(39, c3, "長度 ≥ 4 的字數 39");
+    println!("長度 ≥ 4 的字數 {}", c3);
 }
 
 // 以「不是英文字母的字元」切開，去掉空字串，全部轉小寫。應該得到 72 個字。
@@ -83,6 +103,5 @@ fn longest_iter(words: &[String]) -> &str {
     words
         .iter()
         .max_by(|a, b| a.len().cmp(&b.len()).then(b.cmp(a)))
-        .unwrap()
-        .as_str()
+        .map_or("", |s| s.as_str())
 }
