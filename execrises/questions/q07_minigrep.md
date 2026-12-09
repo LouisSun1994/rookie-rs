@@ -76,6 +76,10 @@ cargo run --bin q07_minigrep -- [-i] [-n] <pattern> <file>
 
 **結果**：
 
+```
+main.rs 無法使用 private
+```
+
 ### 實驗 B
 
 分別執行這兩行，觀察畫面上還看得到什麼、`out.txt` 裡有什麼：
@@ -89,6 +93,12 @@ cargo run -q --bin q07_minigrep -- The nope.txt > out.txt
 
 **結果**：
 
+```
+結果是空的txt。
+因為使用的是 > out.txt 不是 append 所以會後蓋前，
+再加上，第二次執行是stderr，out.txt只有將stdout導向txt。
+```
+
 ### 實驗 C
 
 把 `search` 簽名裡的三個 `'a` 全部拿掉
@@ -96,6 +106,10 @@ cargo run -q --bin q07_minigrep -- The nope.txt > out.txt
 **預測**：
 
 **結果**：
+
+```
+回傳值沒有lifetime
+```
 
 ## 問題
 
@@ -107,11 +121,25 @@ cargo run -q --bin q07_minigrep -- The nope.txt > out.txt
 
 **回答**：
 
+```
+一次，因為q07在 src/bin/q07/**
+這是一包crate所以一次。
+
+** 這是 cargo 的行為。
+```
+
 ### 問題 2
 
 實驗 B：`>` 只導走了哪一個？這個「導向」是誰做的、在你的程式開始執行之前還是之後？
 
 **回答**：
+
+```
+stdout導向。
+這應該是針對這隻process的 fd 1 操作改成指定目的吧，
+所以應該是kernel行為？
+我猜測是process前。
+```
 
 ### 問題 3
 
@@ -119,17 +147,33 @@ cargo run -q --bin q07_minigrep -- The nope.txt > out.txt
 
 **回答**：
 
+```
+因為param有多個&str所以沒辦法透過rustc判定。
+```
+
 ### 問題 4
 
 `search` 回傳的那些 `&str` 指向哪一塊記憶體？那塊記憶體的擁有者是哪個變數、在哪個函式的 frame 裡、活到什麼時候？
 
 **回答**：
 
+```
+fn run frame 中的產出，
+flow應該是，
+run 生成addr -> borrow search -> return value -> run drop
+```
+
 ### 問題 5
 
 `read_to_string` 從你的程式一路到磁碟，中間經過哪幾層？每一層各做什麼？
 
 **回答**：
+
+```
+process user mode -> syscall file i/o (這段應該是轉kernel) ->
+fd {xxx} 操作這讀取 -> 這隻api看名稱應該是全文載入heap(我猜讀取是chunk方式) -> 
+完成後kernel結束 fd
+```
 
 ## 交卷
 
