@@ -36,10 +36,12 @@ mod tests {
 
     #[test]
     fn case_insensitive() {
-        let pattern = "duct";
+        let pattern = "Duct";
         let contents = "\nRust:\n\n duct\n\ncrate";
 
         assert_eq!(vec![(4, " duct")], search(pattern, contents, true));
+        // 反過來：pattern 小寫，內容大寫
+        assert_eq!(vec![(1, "RUST")], search("rust", "RUST\ncrab", true));
     }
 
     #[test]
