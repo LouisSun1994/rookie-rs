@@ -27,3 +27,6 @@ Rust 動手練習。一題一個 binary：
 
 - [ ] [q11：平行字頻統計](questions/q11_parallel.md) — thread、channel、`Arc<Mutex<T>>`、scoped thread
 - [ ] [q12：echo 與聊天室 server](questions/q12_chat.md) — tokio、`select!`、broadcast，接回 notes/02
+- [ ] [q13：房間 actor](questions/q13_room.md) — actor、`mpsc` / `oneshot`、有上限的 channel 與背壓、task panic、兩本帳對帳
+- [ ] [q14：gate 與內部串流](questions/q14_gateway.md) — build script、tonic 雙向串流、axum WebSocket、一條串流多工、慢連線、重連
+- [ ] [q15：故障演練](questions/q15_drills.md) — serde、快照與回復、`rename`、正常關機、重送與去重、supervisor
