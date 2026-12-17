@@ -500,6 +500,17 @@ Is a directory (os error 21)
 
 ## 程式碼複盤
 
+### 第四輪：結案。(a) 結論對、少一半；(b) 編不過對、原因錯
+
+實測：編得過，題目的表 6 列全對。(a)、(b) 的複盤寫在各自的回答下面。
+
+- (a)：`process::exit` 不跑 drop，對。沒有跑到對照組（`main` 走到結尾），heap 誰收走沒答。
+- (b)：編不過，對。活得不夠久的是 `contents`，不是 `usize`。改法沒答。
+
+實驗痕跡已拿掉：`config.rs` 的 `impl Drop for Config { … }`、`main.rs` 註解掉的 `Noisy` 兩段。程式碼回到第三輪通過的樣子。
+
+q07 結案，README 打勾。(b) 是答錯後看複盤結案的，「借用不能比擁有者活得久」之後要再複習。
+
 ### 第三輪：程式碼通過，還差 (a)、(b)
 
 實測：編得過，rustc 和 clippy 沒有 warning，3 個測試通過，題目的表 6 列全對。`unwrap` / `expect` 只剩 0 個。md 沒動，還沒 commit。
@@ -810,9 +821,154 @@ fn main() {
 
 **回答**：
 
+```
+這段我跑了沒看到drop打印。
+甚至 impl Drop for Config {}
+也是沒看到，我估計這段應該是process.exit沒有解構。
+再麻煩指導。
+```
+
+**複盤**：結論對：`process::exit` 不跑 drop。前半沒做完，後半題（heap 誰收走）沒答。
+
+**1. 你兩次都沒看到 drop，是因為兩次都走到 `exit`。** 你把 `Noisy` 貼進 q07 的 `main`，放在 `parse` 後面：
+
+| 怎麼跑 | 走到哪 |
+|---|---|
+| 不帶參數 | `parse` 失敗 → `exit(2)`，還沒走到 `Noisy` |
+| 帶參數 | `count() != 1` → `exit(0)` |
+
+「`main` 走到結尾」那條路沒有跑到，所以沒有對照組。題目那段要單獨跑。實測：
+
+```
+$ ./a
+main 走到結尾
+drop：a
+$ ./a x
+呼叫 process::exit
+```
+
+`main` 正常結束 → drop 有跑。`process::exit` → 沒有。
+
+你加的 `impl Drop for Config` 也一樣：題目表的 6 列實測，`drop Config` 一次都沒印。q07 的 `main` 每一條路的結尾都是 `exit`。
+
+**2. 那兩塊 heap 誰收走：kernel。** `process::exit` 最後是一個 syscall（Linux 上是 `exit_group`，問題 5 的 `strace` 最後一行）。kernel 收到後把這個 process 的整個位址空間收回，stack、heap 一起，不管裡面有什麼。
+
+問題 2、5 你兩次把事情交給「會主動做事的 kernel」，兩次都錯。這次是真的由 kernel 動手，但還是因為**你的程式下了 syscall**。
+
+| | 正常 `return` | `process::exit` |
+|---|---|---|
+| drop | 跑 | 不跑 |
+| heap | drop 先還給 allocator，process 結束時 kernel 再整個收走 | kernel 直接整個收走 |
+| 記憶體有沒有漏 | 沒有 | 沒有 |
+
+所以對 `String` 來說沒差。有差的是 **drop 裡面有事要做**的型別。實測：`BufWriter` 包一個檔案，寫入 `hello\n`：
+
+| | 檔案大小 |
+|---|---|
+| `main` 走到結尾 | 6 bytes |
+| `process::exit(0)` | 0 bytes |
+
+`BufWriter` 的資料先放在它自己的緩衝區，drop 的時候才真的 `write`。drop 沒跑，資料就沒了。（`println!` 不受影響：`process::exit` 會先把 stdout 沖出去。實測沒換行的 `print!` 兩種都看得到。）
+
+想要「有結束代碼、drop 也照跑」：`fn main() -> std::process::ExitCode`，用 `return ExitCode::from(2)` 取代 `exit(2)`。
+
+**追問（結案後）**：`main` 正常結束給出的回傳值放在誰的資源裡？這隻程式的資源什麼時候釋放？`exit` 直接收回，算 graceful shutdown 嗎？
+
+**1. 回傳值放在哪。** `main` 的回傳值傳到外面只剩一個小整數（結束代碼，0 到 255）。它不在你的程式的記憶體，也還沒進 shell，先放在 **kernel 自己的記憶體**。
+
+| 時間 | 誰 | 發生什麼 |
+|---|---|---|
+| t0 | 你的程式 | `main` 回傳，區域變數逐一 drop |
+| t1 | std | 把 stdout 沖出去，呼叫 `exit(代碼)` 這個 syscall，代碼是參數 |
+| t2 | kernel | 收回位址空間（stack、heap）、關掉所有 fd |
+| t3 | kernel | 在 process 表留一筆小紀錄：pid 和結束代碼。這個狀態叫 zombie |
+| t4 | kernel | 叫醒睡在 `wait` 的 shell（問題 2 的父行程） |
+| t5 | shell | `wait` 返回，kernel 把代碼複製進 shell 的記憶體，就是 `$?` |
+| t6 | kernel | 刪掉那筆紀錄，pid 可以重新使用 |
+
+代碼經過三個地方：syscall 的參數 → kernel 的紀錄 → shell 的變數。
+
+**2. 資源什麼時候釋放。** 分兩次：
+
+| | 什麼時候 |
+|---|---|
+| 大的（記憶體、fd） | t2，`exit` 當下 |
+| 小的（那筆紀錄） | t6，父行程 `wait` 之後 |
+
+zombie = 已經結束、父行程還沒來領結果。
+
+只有一個整數過得去，所以程式真正的輸出走 stdout，不靠回傳值。
+
+**3. 算不算 graceful。** `exit` syscall 永遠是一刀切，每個程式的最後一步都長這樣。graceful 說的是**呼叫它之前**，你的程式把該做的事做完了沒：緩衝區的資料寫出去、檔案和連線正常關閉、做到一半的工作收尾。這些全是 user mode 的工作，在 Rust 裡大多寫在 drop 裡。
+
+| 結束方式 | 收尾有沒有做 |
+|---|---|
+| `main` 正常回傳 | 有（t0、t1） |
+| `process::exit` | 只沖 stdout，drop 不跑 |
+| 收到 SIGTERM 且有處理 | 可以自己做完再結束 |
+| SIGKILL（`kill -9`） | 完全沒機會 |
+
+graceful 與否不在 kernel 怎麼收，在走到 t1 之前有沒有經過 t0。
+
+三個東西各有各的結束時間：frame 跟著函式走，heap 跟著擁有者走，process 跟著 `main` 走。
+
 **(b)** 把 `run` 改成不印，直接把 `search` 的結果回傳給 `main` 去印：簽名改成 `fn run(config: &Config) -> Result<Vec<(usize, &str)>, Box<dyn std::error::Error>>`，本體最後一行是 `Ok(search(&config.pattern, &contents, config.ignore_case))`。編得過嗎？編不過的話，是誰活得不夠久？要讓 `main` 拿得到結果，有哪些改法？（不用真的改 q07，寫想法。）
 
 **回答**：
+
+```
+我認為編譯失敗，因為usize不夠常。
+&str可以，因為這是從parameter帶入的 !?
+```
+
+**複盤**：「編不過」對。兩個原因都要改，改法沒答。
+
+| 你寫的 | 修正 |
+|---|---|
+| `usize` 不夠長 | `usize` 是值，不是借用，沒有「活多久」的問題。它被複製進 `Vec`，跟著 `Vec` 搬出去 |
+| `&str` 可以，因為從 parameter 帶入 | 這些 `&str` 指進 `contents` 的 heap（問題 4）。`contents` 是 `run` 裡的區域變數，不是參數 |
+
+活得不夠久的是 **`contents`**。實測：
+
+```
+error[E0515]: cannot return value referencing local variable `contents`
+  |
+7 |     Ok(search(&config.pattern, &contents, config.ignore_case))
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^---------^^^^^^^^^^^^^^^^^^^^^^
+  |     |                          |
+  |     |                          `contents` is borrowed here
+  |     returns a value referencing data owned by the current function
+```
+
+| 時間 | 發生什麼 |
+|---|---|
+| t0 | `run` 裡 `contents` 擁有 371 bytes 的 heap |
+| t1 | `search` 做出 `Vec`，每格的 `ptr` 指進那 371 bytes |
+| t2 | `run` 回傳：`Vec` 搬給 `main`，`contents` 離開 scope → drop → 371 bytes 還給 allocator |
+| t3 | `main` 手上的 `Vec`，每個 `ptr` 都指向已經還掉的記憶體 |
+
+rustc 在編譯時擋下的就是 t3。
+
+**你說的「parameter」在簽名那一層是對的。** `-> … &str` 沒寫 lifetime，參數裡只有一個引用（`config`），rustc 就當成「回傳的 `&str` 借自 `config`」。這條規則叫 lifetime elision（省略）。所以：
+
+| | 說的是什麼 |
+|---|---|
+| 簽名 | 結果借自 `config` |
+| 本體 | 結果借自 `contents` |
+
+兩邊對不上。實測：本體改成回傳 `config.pattern.as_str()`（真的借自參數），同一個簽名編得過。
+
+**改法**（三個都實測編得過）：
+
+| | 做法 | 代價 |
+|---|---|---|
+| 1 | 擁有者搬到外面：`main` 讀檔，`run(config, &contents)`，回傳 `Vec<(usize, &'a str)>` | 不複製。讀檔的錯誤改由 `main` 處理 |
+| 2 | 回傳擁有的：`Vec<(usize, String)>`，每行 `to_string()` | 每個符合的行多一次 heap 配置 |
+| 3 | 擁有者一起回傳：`(String, Vec<usize>)`，`main` 拿到 `contents` 和行號自己取 | `main` 要再走一次 `lines()` |
+
+不能做的：同時回傳 `contents` 和指向它的 `Vec<(usize, &str)>`。`contents` 搬出去的那一刻，rustc 就不再承認任何指向它的借用。
+
+規則：借用不能比擁有者活得久。要把借用帶出函式，擁有者必須本來就在函式外面。
 
 ## 交卷
 
