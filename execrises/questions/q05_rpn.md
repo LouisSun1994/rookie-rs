@@ -298,18 +298,22 @@ process結束的signal就是回傳值?(猜測，但這跟我上面猜測反例�
 | std runtime | 編進你 binary 的函式 | 同一個 process，user mode | 主管，看報告、喊一句結論、定一個代碼 |
 | C runtime | 連結進你 binary 的函式 | 同一個 process，user mode | 人資，拿代碼去辦離職手續 |
 | kernel | 作業系統本體 | 不屬於任何 process，kernel mode | 政府機關，登記「已離職，代碼 1」 |
-| cargo | 另一個 process | 你的 process 的父行程 | 派員工來的仲介，在機關門口等 |
-| shell | 另一個 process | cargo 的父行程 | 委託仲介的客戶 |
+| cargo | 同一個 process **之前**跑的程式 | 編完之後 `exec` 成你的程式，自己就不在了 | 先來佔位子的人，把位子原封不動交給員工就走了 |
+| shell | 另一個 process | 你的 process 的父行程 | 派人來的主管，在機關門口等 |
 
-前三個是**同一條 thread 依序跑三段不同人寫的函式**，和 `main` 呼叫 `eval`、`eval` 呼叫 `pop2` 一樣，只是函式呼叫。C runtime 呼叫 Rust 這一段時，雙方遵守的約定是 C 的 ABI。真正「別的 process」只有 cargo 和 shell。
+前三個是**同一條 thread 依序跑三段不同人寫的函式**，和 `main` 呼叫 `eval`、`eval` 呼叫 `pop2` 一樣，只是函式呼叫。C runtime 呼叫 Rust 這一段時，雙方遵守的約定是 C 的 ABI。真正「別的 process」只有 shell。cargo 和你的程式是同一個 process 先後跑的兩個程式（`exec`：pid 不變，裡面的程式換掉）。
 
 #### 數字怎麼傳：時間軸
 
+> **更正（2026-12-18）**：這一節原本把 cargo 寫成你的程式的父行程（cargo 開子行程、睡在 `wait`、再把代碼轉交給 shell）。錯了，已經改掉。Unix 上 `cargo run` 編完之後是 `exec` 成你的程式，不是開子行程。實測（Linux）：你的程式的 pid 和 cargo 的 pid 相同，父行程是 shell。macOS 走 cargo 裡同一段 Unix 程式碼，但沒有在 Mac 上量；用下面「自己看父行程」那兩行可以驗證。相關：[q07 問題 2](q07_minigrep.md)、[note 07](../../notes/07-process-exit-wait-zombie.md) 陷阱 16。
+
 ```
-shell ──開──► cargo ──開──► q05_rpn
-  ▲ wait        ▲ wait
-  └── 1 ────────┴── 1 ─────── exit(1)
+shell ──開──► [ cargo ──exec──► q05_rpn ]     ← 方括號裡是同一個 process，pid 不變
+  ▲ wait                            │
+  └─────────────── 1 ───────────── exit(1)
 ```
+
+t0 之前發生的事：shell 開子行程 → 子行程 `exec` 成 cargo → cargo 編譯（這段它會開 rustc 當子行程，並 `wait` 它）→ 編完，cargo `exec` 成 q05_rpn。到 t0 的時候，這個 process 裡已經沒有 cargo 的程式碼了。
 
 ```
 t    誰的程式碼在跑    mode     發生什麼
@@ -319,18 +323,16 @@ t1   std runtime      user     它是呼叫 main 的人。看回傳值：
                                 Err(e)  → 往 fd 2 寫 "Error: {e:?}"，代碼 1
 t2   C runtime        user     收到 1，呼叫 exit(1)，thread 進 kernel
 t3   kernel           kernel   把 1 填進這個 process 的紀錄，拆掉它（關 fd、收回記憶體），
-                                查紀錄上的父行程是 cargo，把睡在 wait 裡的 cargo 叫醒
-t4   cargo            user     wait 回傳，帶著 1。cargo 自己也 exit(1)
-t5   kernel           kernel   同 t3：填 cargo 的紀錄，叫醒它的父行程 shell
-t6   shell            user     wait 回傳，帶著 1。shell 把 1 存進自己的變數 ?
-t7   shell            user     你打 echo $?，shell 把 $? 換成 1，印出來
+                                查紀錄上的父行程是 shell，把睡在 wait 裡的 shell 叫醒
+t4   shell            user     wait 回傳，帶著 1。shell 把 1 存進自己的變數 ?
+t5   shell            user     你打 echo $?，shell 把 $? 換成 1，印出來
 ```
 
 三個重點：
 
 - **接力**。你的程式不認識 shell，shell 也看不到你程式裡的 `Err`。每一手只認識上下兩家，沒有一個中央管理者在「把結果送給 shell」。
-- **mode 只在 t3、t5 變成 kernel**。「結束一個 process」只有 kernel 能做，程式只能申請。
-- **等的人是睡著的**。cargo 呼叫 `wait` 之後 thread 就睡了，不佔 CPU，不是一直在問「好了沒」。是 kernel 在 t3 把它叫醒。
+- **mode 只在 t3 變成 kernel**。「結束一個 process」只有 kernel 能做，程式只能申請。
+- **等的人是睡著的**。shell 呼叫 `wait` 之後 thread 就睡了，不佔 CPU，不是一直在問「好了沒」。是 kernel 在 t3 把它叫醒。
 
 誰設定的：`1` 是 std runtime 在 t1 決定的。不是你的 `main`（它只回傳一個 `Result`），也不是 kernel（它只保管和轉交）。
 
@@ -341,7 +343,7 @@ kernel 裡每個 process 有一筆紀錄（kernel 的資料，不在任何 proce
 ```
 ┌───────────────────────────┐
 │ pid: 5002  （q05_rpn）      │
-│ 父行程: 5001（cargo）       │ ← 開子行程的那一刻就填好
+│ 父行程: 5001（shell）       │ ← 開子行程的那一刻就填好
 │ 結束代碼: （還沒有）         │ ← exit(1) 時才填
 └───────────────────────────┘
 ```
@@ -399,14 +401,14 @@ shell 不是必經的一關。必經的只有：**某個已經在跑的 process 
 | 誰啟動 | 例子 |
 |---|---|
 | shell | 在終端機打 `./q05_rpn` |
-| 另一個程式 | cargo 啟動你的 binary；編輯器的 rust-analyzer 存檔時直接啟動 `cargo check` |
+| 另一個程式 | cargo 啟動 rustc 來編譯你的程式；編輯器的 rust-analyzer 存檔時直接啟動 `cargo check` |
 | 你自己的程式 | `std::process::Command::new("…").status()`，這一行就是「開子行程 + wait」 |
 | 系統服務管理員 | macOS 的 launchd、Linux 的 systemd |
 
 不能的是「沒有人啟動」。每個 process 都有父行程，往上追到 pid 1 為止，它是 kernel 開機時自己建的：
 
 ```
-q05_rpn ← cargo ← shell ← 終端機 app ← launchd（pid 1）← kernel
+q05_rpn ← shell ← 終端機 app ← launchd（pid 1）← kernel
 ```
 
 自己看父行程：
@@ -424,11 +426,11 @@ ps -o pid,ppid,comm -p <父行程 pid>
 1. ❌ `Ok` 反饋 stdout、`Err` 反饋 stderr → ✅ `Ok(())` 什麼都不印；`Err` 時往 stderr 寫的那行只是 runtime 順口喊的，結果是靠結束代碼傳的 → 為什麼：字和數字是兩條分開的管道。
 2. ❌ process 結束的 signal 就是回傳值 → ✅ 結束時交出去的是結束代碼（exit status）；signal 是 kernel 送給 process 的通知（例如 Ctrl-C） → 為什麼：兩套不同的機制。
 3. ❌ kernel、Rust、C 是三種方式（或三個 process） → ✅ Rust runtime 和 C runtime 是同一個 process 裡的兩段函式，kernel 不是 process → 為什麼：前者是同一條 thread 的函式呼叫，進 kernel 才是 syscall。
-4. ❌ kernel 調整 fd，cargo 因此收到結束 → ✅ kernel 把代碼填進 process 紀錄，照紀錄上的「父行程」叫醒 cargo → 為什麼：等子行程結束用的是 `wait`，不是盯 fd。kernel 關 fd 只是打掃。
-5. ❌ cargo 一直在 listen → ✅ cargo 的 thread 睡在 `wait` 裡，不佔 CPU → 為什麼：等待不是在做事，是被叫醒之前都不跑。
+4. ❌ kernel 調整 fd，cargo 因此收到結束 → ✅ kernel 把代碼填進 process 紀錄，照紀錄上的「父行程」叫醒它（這裡是 shell） → 為什麼：等子行程結束用的是 `wait`，不是盯 fd。kernel 關 fd 只是打掃。
+5. ❌ cargo 一直在 listen → ✅ 等的是 shell，它的 thread 睡在 `wait` 裡，不佔 CPU；cargo 那時已經 `exec` 成你的程式，不在了 → 為什麼：等待不是在做事，是被叫醒之前都不跑。
 6. ❌ 因為用了 `Debug`，所以沒有 impl `Termination` → ✅ impl 是 std 早就寫好的，`Debug` 是它的條件 → 為什麼：`impl<…, E: Debug> Termination for Result<T, E>`。
 7. ❌ 執行檔一定要透過 shell 啟動 → ✅ 任何 process 都能開子行程 → 為什麼：shell 只是「讓人用打字申請開子行程」的工具。
-8. ❌ `cargo q5` 時你的程式的父行程是 shell → ✅ 是 cargo；shell 的子行程是 cargo → 為什麼：誰開的誰就是父行程。
+8. **更正（2026-12-18）：這條原本寫反了。** 原文是「❌ `cargo q5` 時你的程式的父行程是 shell → ✅ 是 cargo」。你當時說的才是對的：父行程就是 shell → 為什麼：cargo 編完之後是 `exec` 成你的程式（同一個 process、同一個 pid，程式換掉），不是開子行程再 `wait`。`exec` 不建立新的 process，所以父行程不變，還是當初開出這個 process 的 shell。
 
 ### 問題 4
 
