@@ -137,6 +137,7 @@ Rust 學習日誌。從零開始，記錄概念、踩坑與修正過的誤解。
 | [04](notes/04-borrow-exclusivity-lifetime-elf.md) | 借用與 `&` 的本質、多讀 XOR 單寫、borrow checker 在哪一層、獨佔／原子／互斥、閉包與 `thread::spawn`、lifetime 與 `'static`、`&'static str`、`static` / `const` 與 ELF 區段 |
 | [05](notes/05-macos-sandbox-seatbelt-proc-cred.md) | macOS Seatbelt 是 kernel MAC 不是容器、SBPL 與 `sandbox-exec`（出題 / 閱卷分開）、`ucred.cr_label` 是第二個 uid、fork / exec / posix_spawn 的血緣繼承、fd table 與 `fileglob` capability、XPC 代辦與 `sandbox_check`、DAC / MAC / VFS 關係與 errno 診斷；續篇：Claude sandbox 兩層與多 agent（flock 掛 fileglob、git `.lock` 的 `O_EXCL`）、Windows token / ACL 與 WSL2 對照、fork / exec / spawn / thread 每個欄位的複製／共用／重設與 Linux `clone`、硬體只給門和隔間、Mach task / port |
 | [06](notes/06-wsl2-hypervisor-isolation-levels.md) | WSL2 是一台 utility VM + 若干容器（所有 distro 共用一顆 kernel，distro = namespace + vhdx）、`wsl.exe` 到 prompt 與 interop 逃逸點的時間軸、三條跨 VM 管線（9P / hvsocket）、VM / container / sandbox 三層隔離線畫在哪、hypervisor 不模擬（VT-x / EPT / VM exit 是一扇門再往下一層）、Hyper-V 的 root / child partition 與雲上 VM 同構、Windows 上四種執行情境、namespace 按子系統各一張表、VM 生命週期由 process 數決定 |
+| [07](notes/07-process-exit-wait-zombie.md) | process 的結束：process 是資源（A）和 kernel 紀錄（B）兩樣東西、`exit` 先寫代碼再拆 A、`wait` 讀走才刪 B、zombie 正常與不正常（parent 不 `wait`、`kill -9` 無效、parent 結束後由 pid 1 收）、orphan、`main` 只交得出一個 0–255 的整數（`Termination` / `ExitCode`）、字串走 fd 與 pipe（`$( )`、`>`、`\|`） |
 
 ### 藍圖索引
 

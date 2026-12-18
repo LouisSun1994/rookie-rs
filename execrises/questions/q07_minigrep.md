@@ -880,8 +880,8 @@ $ ./a x
 |---|---|---|
 | t0 | 你的程式 | `main` 回傳，區域變數逐一 drop |
 | t1 | std | 把 stdout 沖出去，呼叫 `exit(代碼)` 這個 syscall，代碼是參數 |
-| t2 | kernel | 收回位址空間（stack、heap）、關掉所有 fd |
-| t3 | kernel | 在 process 表留一筆小紀錄：pid 和結束代碼。這個狀態叫 zombie |
+| t2 | kernel | 把代碼抄進這個 process 的紀錄。紀錄在 kernel 自己的記憶體，不在你的程式的位址空間 |
+| t3 | kernel | 收回位址空間（stack、heap）、關掉所有 fd。紀錄留著（pid 和結束代碼），這個狀態叫 zombie |
 | t4 | kernel | 叫醒睡在 `wait` 的 shell（問題 2 的父行程） |
 | t5 | shell | `wait` 返回，kernel 把代碼複製進 shell 的記憶體，就是 `$?` |
 | t6 | kernel | 刪掉那筆紀錄，pid 可以重新使用 |
@@ -892,7 +892,7 @@ $ ./a x
 
 | | 什麼時候 |
 |---|---|
-| 大的（記憶體、fd） | t2，`exit` 當下 |
+| 大的（記憶體、fd） | t3，`exit` 當下 |
 | 小的（那筆紀錄） | t6，父行程 `wait` 之後 |
 
 zombie = 已經結束、父行程還沒來領結果。
@@ -912,21 +912,42 @@ graceful 與否不在 kernel 怎麼收，在走到 t1 之前有沒有經過 t0�
 
 三個東西各有各的結束時間：frame 跟著函式走，heap 跟著擁有者走，process 跟著 `main` 走。
 
+展開版在 [note 07](../../notes/07-process-exit-wait-zombie.md)：process 是「資源」和「kernel 裡的紀錄」兩樣東西、zombie 正常與不正常的樣子、為什麼 `main` 只交得出一個整數、字串要怎麼交出去。
+
 **(b)** 把 `run` 改成不印，直接把 `search` 的結果回傳給 `main` 去印：簽名改成 `fn run(config: &Config) -> Result<Vec<(usize, &str)>, Box<dyn std::error::Error>>`，本體最後一行是 `Ok(search(&config.pattern, &contents, config.ignore_case))`。編得過嗎？編不過的話，是誰活得不夠久？要讓 `main` 拿得到結果，有哪些改法？（不用真的改 q07，寫想法。）
 
 **回答**：
 
 ```
-我認為編譯失敗，因為usize不夠常。
+我認為編譯失敗，因為usize lifetime不夠長。
 &str可以，因為這是從parameter帶入的 !?
 ```
 
-**複盤**：「編不過」對。兩個原因都要改，改法沒答。
+**複盤**（2026-12-18 重寫開頭：原本那版沒有先講這題在問哪一層）：「編不過」對。原因兩個都不對，改法沒答。
+
+**0. 這題在問哪一層。** 程式裡有兩道邊界，規則完全不同：
+
+| | 函式 → 函式 | `main` → process 外面 |
+|---|---|---|
+| 例子 | `search` → `run` → `main` | `main` → shell |
+| 東西在哪 | 都在這個 process 自己的記憶體裡 | 要跨出 process |
+| 能傳什麼 | 任何型別。`Vec`、`String`、`Result<Vec<…>, …>` 都行 | 只有一個 0–255 的整數（`ExitCode`） |
+| 限制 | 借用不能比擁有者活得久 | 回傳型別要實作 `Termination` |
+| 誰檢查 | borrow checker | rustc 對 `main` 簽名的檢查 |
+
+(b) 整題在左邊那一欄。`run` 是一般函式，`Result<Vec<(usize, &str)>, …>` 當它的回傳型別是合法的，`Ok(search(…))` 這個寫法本身也沒有問題。「只有 `ExitCode` 可以」是右邊那一欄，只管 `main` 一個函式（[note 07](../../notes/07-process-exit-wait-zombie.md) §3、§4）。
+
+時間點也不一樣：這題出事在「`run` 結束的那一刻」，不是「process 結束的那一刻」。`run` 回傳之後 process 還活著，`main` 還要接著跑。
+
+**1. 你的兩個原因。**
 
 | 你寫的 | 修正 |
 |---|---|
-| `usize` 不夠長 | `usize` 是值，不是借用，沒有「活多久」的問題。它被複製進 `Vec`，跟著 `Vec` 搬出去 |
-| `&str` 可以，因為從 parameter 帶入 | 這些 `&str` 指進 `contents` 的 heap（問題 4）。`contents` 是 `run` 裡的區域變數，不是參數 |
+| `usize` 不夠長／在 process 結束時釋放 | `usize` 是值，不是借用。回傳就是把那 8 個 byte 複製進 `Vec`，跟著 `Vec` 搬給 `main`。值沒有「活得夠不夠久」的問題，有這個問題的只有 `&` |
+| `&str` 可以，因為從 parameter 帶入 | 反了，出事的正是 `&str`。這些 `&str` 指進 `contents` 的 heap（問題 4）。`contents` 是 `run` 裡的區域變數，不是參數 |
+| 這些都放在 process 自己的記憶體裡 | 對，全部都在。但這不是編不過的原因。同樣在 process 的記憶體裡，`main` 的區域變數活到 `main` 結束，`run` 的區域變數只活到 `run` 結束 |
+
+**2. 誰活得不夠久。**
 
 活得不夠久的是 **`contents`**。實測：
 
