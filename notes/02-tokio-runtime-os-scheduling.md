@@ -44,12 +44,16 @@ core 沒有「程式」「thread」「kernel」的概念，只有 PC 指到哪�
 - kernel 用 `task_struct` 存這些；誰的快照被載入 CPU 暫存器，誰就在「跑」
 - 每條 thread 有**兩個 stack**：user stack（程式看得到）、kernel stack（16KB，程式看不到，進 kernel mode 時 SP 切過去）
 
+> **補強**（接 [note 07 §2](07-process-exit-wait-zombie.md)）：`task_struct` 就是教科書說的 PCB（process control block，行程控制區塊），kernel 替每個執行單位保管的一筆資料。暫存器快照是它的其中一部分；它還記著 pid、父行程、狀態、結束代碼，並用指標指向位址空間和 fd 表。Linux 是**每條 thread 各有一個** `task_struct`：同一個 process 的幾條 thread 各有自己的暫存器快照和 stack，但那兩個指標指向同一份位址空間、同一張 fd 表（note 05 §11）。教科書把「每條 thread 一份」的那部分另外叫 TCB（thread control block）。
+
 ### 三種狀態與 wait queue
 ```
 Running  — 在某顆 core 上
 Runnable — 在 run queue 排隊等 CPU
 Blocked  — 掛在某個 wait queue 上，scheduler 不會考慮它
 ```
+
+> **補強**（接 [note 07 §5、§7](07-process-exit-wait-zombie.md)）：這個狀態是 `task_struct`（PCB）裡的一個欄位。process 結束之後還有第四種狀態 zombie：位址空間和 fd 表已經放掉，只剩 `task_struct` 留著，等 parent 用 `wait` 來讀結束代碼。parent 睡在 `wait` 裡就是這裡的 Blocked；叫醒它的是下面的來源 1，child 的 thread 在 `exit` 這個 syscall 裡做的 `wake_up`。
 Blocked 的 thread **沒有任何能動性**。喚醒它只有兩種來源：
 1. 另一條 Running thread 的 syscall（`futex_wake`、`write(eventfd)`）
 2. 硬體中斷（timer 到期、網卡收包）
@@ -87,6 +91,8 @@ context switch 的全部 = 存一組暫存器、載另一組、`ret`。被切走
 - 「kernel stack」是機關為每個來辦事的人各留一個櫃檯，屬於機關
 - 中斷處理函式跑在 **interrupt context**，不屬於任何 process / thread；當時 core 在跑誰都會被搶走，做完 `iret` 還回去
 - fd 屬於 **process**（所有 thread 共用一張 fd 表），kernel 裡沒有「fd → tid」的對應
+
+> **補強**（接 [note 07 §2](07-process-exit-wait-zombie.md)）：fd 表本身在 kernel 的記憶體裡，由 `task_struct`（PCB）的一個指標指著；同一個 process 的每條 thread，它們的 `task_struct` 都指向同一張。程式手上只有 fd 那個整數。
 
 ---
 

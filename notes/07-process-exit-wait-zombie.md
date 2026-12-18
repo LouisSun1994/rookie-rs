@@ -65,7 +65,7 @@ A 沒有單一的名詞，它是「PCB 指出去的那些資源」的統稱。
 |---|---|---|
 | 身分 | pid、父行程、使用者（`ucred`，note 05 §4） | 認得它、知道誰能管它 |
 | 狀態 | 執行中／睡著／zombie | scheduler 決定要不要排它 |
-| 暫停時的現場 | 暫存器的值（note 02 §2 的「暫存器快照」） | 下次從原地繼續 |
+| 暫停時的現場 | 暫存器的值（note 02 §2 的「暫存器快照」），每條 thread 一份 | 下次從原地繼續 |
 | 記憶體 | 指向位址空間管理資料的指標 | 知道 stack、heap 在哪 |
 | 檔案 | 指向 fd 表的指標 | `write(1, …)` 時查 1 號接到哪 |
 | 結束資訊 | 結束代碼 | parent `wait` 時交出去 |
@@ -81,6 +81,7 @@ A 沒有單一的名詞，它是「PCB 指出去的那些資源」的統稱。
   | PCB 本身 | kernel 的記憶體 | parent `wait` | B |
 
   fd 表也在 kernel 裡，你的程式手上只有 fd 那個整數。
+- Linux 是每條 thread 各有一個 `task_struct`：同一個 process 的 thread 各有自己的暫存器快照和 stack，指向同一份位址空間和 fd 表（note 05 §11）。教科書把每條 thread 一份的那部分另外叫 TCB（thread control block）。這份筆記談的 process 都只有一條 thread，所以不分。
 - PCB 是 process 的 metadata（描述資料），但不是檔案：它是 kernel 記憶體裡的一個 struct，在 RAM 裡，重開機就沒了。user mode 的程式沒有任何位址指得到它，只能透過 syscall 請 kernel 代讀代寫。
 - 和檔案系統同構：
 
